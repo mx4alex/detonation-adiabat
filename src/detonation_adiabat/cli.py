@@ -9,14 +9,14 @@ from .verification import DEFAULT_DATA, run
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="detonation-adiabat",
-        description="Проверить расчёты по таблицам и сохранить графики и сводку.",
+        description="Сверить расчёты с контрольными данными и сохранить таблицы, графики и сводку.",
     )
     parser.add_argument(
         "--data",
         type=Path,
         default=DEFAULT_DATA,
         metavar="DIR",
-        help="каталог семи CSV (по умолчанию встроенный пример)",
+        help="каталог с исходными CSV-файлами (по умолчанию используются данные пакета)",
     )
     parser.add_argument(
         "--out",

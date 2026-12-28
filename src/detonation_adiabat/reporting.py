@@ -26,10 +26,15 @@ def _interval_summary(rows: tuple[IntervalComparison, ...]) -> str:
             for index, error in enumerate(row.errors):
                 max_errors[index] = max(max_errors[index], abs(error))
     return (
-        f"Проверено {len(rows)} строк, {len(rows) * len(max_errors)} значений.\n"
-        f"В интервалах {counts['inside']}, ниже {counts['below']}, выше {counts['above']}.\n"
-        "Максимумы модулей отклонений Cp, S, h, Phi в интервалах (СИ): "
-        + ", ".join(f"{error:.6g}" for error in max_errors)
+        f"В thermo_control.csv проверено {len(rows)} строк "
+        f"({len(rows) * len(max_errors)} значений).\n"
+        f"Число точек в пределах интервалов — {counts['inside']}, "
+        f"ниже диапазона — {counts['below']}, выше — {counts['above']}.\n"
+        "Максимальные по модулю отклонения в пределах интервалов (СИ)\n"
+        + ", ".join(
+            f"{name} = {error:.6g}"
+            for name, error in zip(("Cp", "S", "h", "Phi"), max_errors, strict=True)
+        )
     )
 
 
@@ -38,9 +43,10 @@ def format_summary(result: VerificationResult) -> str:
     mixture = result.mixture
     point = mixture.cj_state
     return (
-        f"Совпало значений с приложением Б после округления: {count} из {SHOMATE_VALUE_COUNT}.\n"
+        "После округления с данными nir_control.csv совпали "
+        f"{count} из {SHOMATE_VALUE_COUNT} значений.\n"
         f"{_interval_summary(result.intervals)}\n"
-        f"При постоянном составе проверено состояний: {len(mixture.frozen)}.\n"
+        f"Число проверенных состояний смеси постоянного состава — {len(mixture.frozen)}.\n"
         f"Максимумы |ΔT| = {mixture.max_temperature_error:.6g} К, "
         f"|Δv| = {mixture.max_volume_error:.6g} м³/кг.\n"
         f"В файле equilibrium_states.csv выбрана строка {mixture.cj_index + 1} "

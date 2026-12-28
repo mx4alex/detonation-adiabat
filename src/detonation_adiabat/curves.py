@@ -94,7 +94,7 @@ class FrozenMixture:
     initial_pressure: float
     initial_temperature: float
     max_pressure: float
-    components: tuple[tuple[Species, float], ...]  # пары (газ, моль на кг смеси)
+    components: tuple[tuple[Species, float], ...]  # (газ, количество вещества в моль/кг смеси)
 
     @property
     def specific_gas_constant(self) -> float:
@@ -104,7 +104,7 @@ class FrozenMixture:
         return self.specific_gas_constant * temperature / pressure
 
     def thermal_enthalpy(self, temperature: float) -> float:
-        # При неизменном составе постоянные энтальпии образования сокращаются.
+        # При постоянном составе вклад энтальпий образования в разность равен нулю.
         return sum(
             moles_per_kg * gas.evaluate(temperature).enthalpy
             for gas, moles_per_kg in self.components
@@ -130,7 +130,7 @@ class FrozenMixture:
             self.energy_residual(pressure, lower_temperature) > 0
             or self.energy_residual(pressure, upper_temperature) < 0
         ):
-            raise ValueError("Корень не заключён в допустимом диапазоне")
+            raise ValueError("Не удалось подтвердить наличие корня в заданном диапазоне температур")
         for _ in range(80):
             temperature = (lower_temperature + upper_temperature) / 2
             residual = self.energy_residual(pressure, temperature)
@@ -140,14 +140,16 @@ class FrozenMixture:
                 lower_temperature = temperature
             else:
                 upper_temperature = temperature
-        raise ArithmeticError("Не достигнут заданный допуск по балансу энергии")
+        raise ArithmeticError("Не удалось достичь заданной точности решения уравнения энергии")
 
 
 def _normalize_components(
     amounts_mol: Mapping[str, float], species: Mapping[str, Species]
 ) -> tuple[tuple[Species, float], ...]:
     if amounts_mol.keys() != species.keys() or not any(amounts_mol.values()):
-        raise ValueError("Нужна запись для каждого газа и хотя бы одно положительное количество")
+        raise ValueError(
+            "В mixture.csv укажите все газы и хотя бы одно положительное количество вещества"
+        )
     active_components = [
         (gas, amounts_mol[formula]) for formula, gas in species.items() if amounts_mol[formula] > 0
     ]

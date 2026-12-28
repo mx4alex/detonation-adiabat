@@ -45,7 +45,8 @@ def _check_rounding(calculated: GasProperties, reference: ShomateReference) -> N
     ):
         if round(value, decimals) != round(expected, decimals):
             raise ArithmeticError(
-                f"Расхождение с приложением Б при {reference.temperature} К для {reference.formula}"
+                f"Расхождение с nir_control.csv для {reference.formula} "
+                f"при {reference.temperature} К"
             )
 
 
@@ -63,7 +64,7 @@ def check_shomate(
         _check_rounding(calculated, reference)
         comparisons.append(ShomateComparison(reference, calculated))
     if checked != _SHOMATE_POINTS:
-        raise ValueError("Неполный набор температур приложения Б")
+        raise ValueError("Набор контрольных точек в nir_control.csv не совпадает с ожидаемым")
     return tuple(comparisons)
 
 
@@ -153,7 +154,7 @@ def check_intervals(
         counts[formula] += 1
     expected_counts = {formula: _TEMPERATURES_PER_SPECIES for formula in species}
     if len(species) != _SPECIES_COUNT or counts != expected_counts:
-        raise ValueError("Неполный набор контрольных строк")
+        raise ValueError("Неверное число веществ или контрольных точек в thermo_control.csv")
     return tuple(comparisons)
 
 
@@ -201,7 +202,10 @@ def check_mixture(
     equilibrium: tuple[TabulatedState, ...],
 ) -> MixtureCheck:
     if len(frozen) != _FROZEN_COUNT or len(equilibrium) != _EQUILIBRIUM_COUNT:
-        raise ValueError("Нарушена полнота контрольных таблиц состояний")
+        raise ValueError(
+            f"Ожидаемое число строк данных в frozen_states.csv — {_FROZEN_COUNT}, "
+            f"в equilibrium_states.csv — {_EQUILIBRIUM_COUNT}"
+        )
     comparisons = tuple(_compare_frozen(mixture, state) for state in frozen)
     max_temperature_error = max(abs(row.temperature_error) for row in comparisons)
     max_volume_error = max(abs(row.volume_error) for row in comparisons)

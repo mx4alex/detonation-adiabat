@@ -27,7 +27,7 @@ class ThermodynamicsTests(unittest.TestCase):
                 self.assertEqual(properties.enthalpy, gas.reference_enthalpy)
 
     def test_shomate_coefficient_order(self) -> None:
-        """При 1000 К перестановка двух коэффициентов не меняет результат."""
+        """При 1000 К перестановка коэффициентов c и d не влияет на теплоёмкость."""
         gas = self.shomate_gases["H2O"]
         swapped_gas = replace(gas, c=gas.d, d=gas.c)
         self.assertAlmostEqual(gas.evaluate(1000).cp, swapped_gas.evaluate(1000).cp, places=11)

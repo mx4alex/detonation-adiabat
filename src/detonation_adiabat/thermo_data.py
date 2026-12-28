@@ -84,7 +84,7 @@ def _ordered_intervals(intervals: list[_TemperatureInterval]) -> tuple[_Temperat
 
 
 def load_species(path: str | Path) -> dict[str, Species]:
-    """Сгруппировать строки по формуле вещества и проверить стыки интервалов."""
+    """Проверить, что интервалы каждого вещества идут без разрывов и перекрытий."""
     property_columns = "gas Tmin_K Tmax_K M_g_mol A B C D E F G"
     metadata_columns = (
         "species_id H_atoms O_atoms N_atoms meta_1 meta_3 ref_1 ref_2 ref_3 ref_4 ref_12"
@@ -96,7 +96,7 @@ def load_species(path: str | Path) -> dict[str, Species]:
         molar_mass = row.number("M_g_mol") / 1000
         previous_mass = molar_masses.setdefault(formula, molar_mass)
         if molar_mass <= 0 or previous_mass != molar_mass:
-            raise ValueError("Некорректная или неодинаковая молярная масса одного вещества")
+            raise ValueError("Для каждого вещества укажите одну положительную молярную массу")
         min_temperature, max_temperature = row.number("Tmin_K"), row.number("Tmax_K")
         if not 0 < min_temperature < max_temperature:
             raise ValueError("Неверные границы температурного интервала")
