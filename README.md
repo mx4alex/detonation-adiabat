@@ -10,7 +10,7 @@
 ## Быстрый запуск
 
 ```sh
-(cd src && python3 -m detonation_adiabat --out ../results)
+cd src && python3 -m detonation_adiabat --out ../results
 ```
 
 Программа выводит сводку в терминал и записывает её в `results/results.txt`.
