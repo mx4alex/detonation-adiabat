@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv*/
+venv/
+.env
+.env.*
+
+# Проверки
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Локальные настройки и результаты
+.idea/
+.vscode/
+.DS_Store
+/results/
+/results_*/
+/src/results/
+.adiabat-*/
