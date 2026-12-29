@@ -10,7 +10,7 @@ from .csv_tables import read_table
 
 
 class GasProperties(NamedTuple):
-    """Молярные теплоёмкость и энтропия в Дж/(моль·К), энтальпия в Дж/моль."""
+    """Молярные теплоёмкость и энтропия в Дж/(моль·К), тепловая часть энтальпии в Дж/моль."""
 
     cp: float
     entropy: float
@@ -90,17 +90,21 @@ class ShomateReference(NamedTuple):
     formula: str
     temperature: float
     control: GasProperties
-    tabulated_cp: float
+    tabulated: GasProperties
+
+    @property
+    def tabulated_cp(self) -> float:
+        return self.tabulated.cp
 
 
 def load_shomate_reference(path: Path) -> Iterator[ShomateReference]:
-    """Загрузить контрольные расчёты и справочную теплоёмкость для сравнения."""
+    """Прочитать контрольные и справочные значения Cp, S° и Q."""
     columns = (
         "gas T_K Cp_calc_J_molK Cp_tab_J_molK h_calc_J_mol h_tab_J_mol "
         "S_calc_J_molK S_tab_J_molK dCp_J_molK dh_J_mol dS_J_molK"
     )
     for row in read_table(path, columns):
-        yield ShomateReference(
+        reference = ShomateReference(
             formula=row.text("gas"),
             temperature=row.number("T_K"),
             control=GasProperties(
@@ -108,5 +112,18 @@ def load_shomate_reference(path: Path) -> Iterator[ShomateReference]:
                 entropy=row.number("S_calc_J_molK"),
                 enthalpy=row.number("h_calc_J_mol"),
             ),
-            tabulated_cp=row.number("Cp_tab_J_molK"),
+            tabulated=GasProperties(
+                cp=row.number("Cp_tab_J_molK"),
+                entropy=row.number("S_tab_J_molK"),
+                enthalpy=row.number("h_tab_J_mol"),
+            ),
         )
+        differences = row.number("dCp_J_molK"), row.number("dS_J_molK"), row.number("dh_J_mol")
+        for control, tabulated, delta in zip(
+            reference.control, reference.tabulated, differences, strict=True
+        ):
+            if abs(control - tabulated - delta) > 1e-8:
+                raise ArithmeticError(
+                    f"Проверьте данные {reference.formula} при {reference.temperature:g} К"
+                )
+        yield reference

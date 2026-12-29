@@ -2,13 +2,32 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite, sqrt
 from pathlib import Path
+from typing import NamedTuple
 
 from .csv_tables import TableRow, read_table
+from .mixture import IdealGasMixture
 from .thermo_data import Species
 
-MOLAR_GAS_CONSTANT = 8.3144  # Дж/(моль·К), значение для контрольного примера
+_STATE_GASES = ("H2", "OH", "H2O", "O2", "H2O2", "HO2", "N2", "H", "O")
+
+
+class WaveState(NamedTuple):
+    pressure: float
+    temperature: float
+    specific_volume: float
+
+
+@dataclass(frozen=True, slots=True)
+class MichelsonLine:
+    initial_pressure: float
+    initial_volume: float
+    wave_speed: float
+
+    def pressure_at(self, specific_volume: float) -> float:
+        mass_flux = self.wave_speed / self.initial_volume
+        return self.initial_pressure + mass_flux**2 * (self.initial_volume - specific_volume)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +45,9 @@ class TabulatedState:
     density: float
     equilibrium_sound_speed: float
     wave_speed: float
+    enthalpy: float
+    entropy: float
+    amounts: tuple[tuple[str, float], ...]
 
     @property
     def speed_residual(self) -> float:
@@ -42,6 +64,11 @@ def _parse_state(row: TableRow) -> TabulatedState:
         or abs(density * specific_volume - 1) > 1e-9
     ):
         raise ValueError("Проверьте температуру, давление, удельный объём и плотность")
+    amounts = tuple((name, row.number(f"{name}_mol_kg")) for name in _STATE_GASES)
+    if any(n < 0 for _, n in amounts):
+        raise ValueError("Отрицательное количество вещества в таблице состояний")
+    if min(row.number("D_m_s") - row.number("u_m_s"), row.number("a_eq_m_s")) <= 0:
+        raise ValueError("Проверьте скорость относительно фронта и скорость звука")
     return TabulatedState(
         specific_volume=specific_volume,
         flow_speed=row.number("u_m_s"),
@@ -50,6 +77,9 @@ def _parse_state(row: TableRow) -> TabulatedState:
         density=density,
         equilibrium_sound_speed=row.number("a_eq_m_s"),
         wave_speed=row.number("D_m_s"),
+        enthalpy=row.number("h_J_kg"),
+        entropy=row.number("s_J_kgK"),
+        amounts=amounts,
     )
 
 
@@ -58,9 +88,8 @@ def read_states(path: Path) -> list[TabulatedState]:
     columns = (
         "v_m3_kg u_m_s p_Pa T_K rho_kg_m3 a_eq_m_s a_frozen_m_s D_m_s "
         "M_kg_mol h_J_kg s_J_kgK gamma_eq gamma_frozen "
-        "H2_mol_kg OH_mol_kg H2O_mol_kg O2_mol_kg H2O2_mol_kg HO2_mol_kg "
-        "N2_mol_kg H_mol_kg O_mol_kg u_plus_a_eq_m_s u_plus_a_frozen_m_s"
-    )
+        "u_plus_a_eq_m_s u_plus_a_frozen_m_s "
+    ) + " ".join(f"{formula}_mol_kg" for formula in _STATE_GASES)
     states: list[TabulatedState] = []
     for row in read_table(path, columns):
         state = _parse_state(row)
@@ -80,7 +109,8 @@ def find_chapman_jouguet_index(states: Sequence[TabulatedState]) -> int:
 
     point = states[index]
     if not (
-        states[index - 1].speed_residual * states[index + 1].speed_residual < 0
+        all(row.speed_residual > 0 for row in states[:index])
+        and all(row.speed_residual < 0 for row in states[index + 1 :])
         and point.wave_speed == min(state.wave_speed for state in states)
         and abs(point.speed_residual) < 1e-5
     ):
@@ -89,32 +119,54 @@ def find_chapman_jouguet_index(states: Sequence[TabulatedState]) -> int:
 
 
 @dataclass(frozen=True, slots=True)
-class FrozenMixture:
+class FrozenMixture(IdealGasMixture):
     initial_flow_speed: float
     initial_pressure: float
     initial_temperature: float
     max_pressure: float
-    components: tuple[tuple[Species, float], ...]  # (газ, количество вещества в моль/кг смеси)
 
     @property
-    def specific_gas_constant(self) -> float:
-        return MOLAR_GAS_CONSTANT * sum(moles_per_kg for _, moles_per_kg in self.components)
+    def initial_volume(self) -> float:
+        return self.specific_volume(self.initial_pressure, self.initial_temperature)
 
-    def specific_volume(self, pressure: float, temperature: float) -> float:
-        return self.specific_gas_constant * temperature / pressure
+    def michelson_line(self, wave_speed: float) -> MichelsonLine:
+        return MichelsonLine(self.initial_pressure, self.initial_volume, wave_speed)
 
-    def thermal_enthalpy(self, temperature: float) -> float:
-        # При постоянном составе вклад энтальпий образования в разность равен нулю.
-        return sum(
-            moles_per_kg * gas.evaluate(temperature).enthalpy
-            for gas, moles_per_kg in self.components
+    def wave_speed(self, pressure: float, volume: float) -> float:
+        if pressure <= self.initial_pressure or not 0 < volume < self.initial_volume:
+            raise ValueError("Для определения скорости требуется состояние на ветви сжатия")
+        return self.initial_volume * sqrt(
+            (pressure - self.initial_pressure) / (self.initial_volume - volume)
         )
 
+    def front_at_speed(self, wave_speed: float, low: float, high: float) -> WaveState:
+        """Найти ненулевое сжатие на прямой Михельсона в пределах контрольной сетки."""
+        line = self.michelson_line(wave_speed)
+        if not isfinite(wave_speed) or wave_speed <= 0:
+            raise ValueError("Требуется конечная положительная скорость волны")
+        # Границы строго выше p₀, чтобы не выбрать исходное состояние.
+        if not self.initial_pressure < low < high:
+            raise ValueError("Недостаточный диапазон давлений")
+        _, low_volume = self.solve_at_pressure(low)
+        _, high_volume = self.solve_at_pressure(high)
+        if line.pressure_at(low_volume) < low or line.pressure_at(high_volume) > high:
+            raise ValueError("Скорость волны не соответствует выбранному диапазону давлений")
+        for _ in range(80):
+            pressure = (low + high) / 2
+            temperature, volume = self.solve_at_pressure(pressure)
+            residual = pressure - line.pressure_at(volume)
+            if abs(residual) < 1e-5:
+                return WaveState(pressure, temperature, volume)
+            if residual < 0:
+                low = pressure
+            else:
+                high = pressure
+        raise ArithmeticError("Не найдено пересечение ударной адиабаты с прямой Михельсона")
+
     def energy_residual(self, pressure: float, temperature: float) -> float:
-        initial_volume = self.specific_volume(self.initial_pressure, self.initial_temperature)
         final_volume = self.specific_volume(pressure, temperature)
         pressure_change = pressure - self.initial_pressure
-        compression_work = 0.5 * pressure_change * (initial_volume + final_volume)
+        compression_work = 0.5 * pressure_change * (self.initial_volume + final_volume)
         enthalpy_change = self.thermal_enthalpy(temperature) - self.thermal_enthalpy(
             self.initial_temperature
         )
@@ -176,6 +228,8 @@ def load_mixture(path: Path, species: Mapping[str, Species]) -> FrozenMixture:
     initial_flow_speed, initial_pressure, initial_temperature, max_pressure = initial_conditions
     if not (max_pressure > initial_pressure > 0 and initial_temperature > 0):
         raise ValueError("Некорректное начальное состояние")
+    if initial_flow_speed != 0:
+        raise ValueError("Для контрольного примера смесь перед волной должна покоиться")
     return FrozenMixture(
         initial_flow_speed=initial_flow_speed,
         initial_pressure=initial_pressure,

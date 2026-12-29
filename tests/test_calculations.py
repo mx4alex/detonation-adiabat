@@ -116,6 +116,9 @@ class ThermodynamicsTests(unittest.TestCase):
                 "nir": 12,
                 "frozen": 102,
                 "equilibrium": 49,
+                "balances": 151,
+                "comparison": 48,
+                "wave": 3,
             }
             for name, count in expected_row_counts.items():
                 path = output / f"{name}.csv"

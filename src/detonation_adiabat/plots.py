@@ -1,59 +1,50 @@
-"""Графики контрольного примера в SVG с фиксированными масштабами осей."""
+"""Две диаграммы для контрольного примера в масштабе рисунков отчёта."""
 
 from collections.abc import Iterable, Sequence
 from html import escape
 from pathlib import Path
 
-from .curves import TabulatedState
+from .curves import MichelsonLine, TabulatedState, WaveState
 
-BLUE = "#124b72"
-RED = "#983919"
-INK = "#15191d"
-GRID = "#d5dadd"
+BLUE = "#155278"
+RED = "#a34018"
+INK = "#12212b"
+GRID = "#d4dde2"
+AXIS = "#33404b"
+DASHED = "5 2"
+DASH_DOT = "7 2.8 1.3 2.8"
+
+Point = tuple[float, float]
 
 
 class _SvgFigure:
     def __init__(self, height: int) -> None:
         self._elements = [
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{height}" '
-            f'viewBox="0 0 1000 {height}">',
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="426" height="{height}" '
+            f'viewBox="0 0 426 {height}" font-size="10.4" fill="{INK}" '
+            'font-family="Times New Roman, Liberation Serif, serif" '
+            'stroke-linecap="round" stroke-linejoin="round">',
             '<rect width="100%" height="100%" fill="white"/>',
         ]
 
-    def label(
-        self,
-        x: float,
-        y: float,
-        value: str,
-        anchor: str = "middle",
-        color: str = INK,
-        font_size: int = 34,
-    ) -> None:
+    def label(self, x: float, y: float, value: str, anchor: str = "middle") -> None:
         self._elements.append(
-            f'<text x="{x}" y="{y}" text-anchor="{anchor}" '
-            f'font-family="Times New Roman, Liberation Serif, serif" '
-            f'font-size="{font_size}" fill="{color}">{escape(value)}</text>'
+            f'<text x="{x}" y="{y}" text-anchor="{anchor}">{escape(value)}</text>'
         )
 
     def line(
-        self,
-        points: Iterable[tuple[float, float]],
-        color: str = INK,
-        width: int = 2,
-        *,
-        dashed: bool = False,
+        self, points: Iterable[Point], color: str = AXIS, width: float = 0.6, dash: str = ""
     ) -> None:
-        coordinates = " ".join(f"{x:.3f},{y:.3f}" for x, y in points)
-        dash_attribute = ' stroke-dasharray="14 8"' if dashed else ""
+        coordinates = " ".join(f"{x:.4f},{y:.4f}" for x, y in points)
+        pattern = f' stroke-dasharray="{dash}"' if dash else ""
         self._elements.append(
             f'<polyline points="{coordinates}" fill="none" stroke="{color}" '
-            f'stroke-width="{width}"{dash_attribute}/>'
+            f'stroke-width="{width}"{pattern}/>'
         )
 
-    def dot(self, x: float, y: float, color: str, radius: int = 9) -> None:
+    def dot(self, x: float, y: float) -> None:
         self._elements.append(
-            f'<circle cx="{x}" cy="{y}" r="{radius}" fill="{color}" '
-            'stroke="white" stroke-width="2"/>'
+            f'<circle cx="{x}" cy="{y}" r="2.95" stroke="white" stroke-width="0.85"/>'
         )
 
     def bar(self, x: float, y: float, width: float, height: float, color: str) -> None:
@@ -65,115 +56,93 @@ class _SvgFigure:
         path.write_text("\n".join([*self._elements, "</svg>"]), encoding="utf-8")
 
 
-def _format_tick(value: float, places: int) -> str:
-    if value == 0:
-        return "0"
-    return f"{value:.{places}f}".replace(".", ",").replace("-", "−")
+def _format_tick(value: float) -> str:
+    return f"{value:g}".replace(".", ",").replace("-", "−")
 
 
 def _error_y(error: float) -> float:
-    return 181 - 2190 * error
-
-
-def _draw_error_axes(figure: _SvgFigure) -> None:
-    figure.label(15, 35, "Отклонение теплоёмкости, Дж/(моль·К)", "start")
-    for tick in (-0.12, -0.08, -0.04, 0, 0.04):
-        tick_y = _error_y(tick)
-        figure.line([(115, tick_y), (958, tick_y)], INK if tick == 0 else GRID)
-        figure.label(104, tick_y + 10, _format_tick(tick, 2), "end")
-    figure.line([(115, 64), (115, _error_y(-0.12))])
+    return 20 + 102 * (0.04 - error) / 0.16
 
 
 def plot_heat_capacity_errors(rows: Sequence[tuple[float, float, float]], path: Path) -> None:
-    """Сравнить на диаграмме два способа расчёта теплоёмкости водяного пара.
-
-    Строка содержит температуру в К и отклонения от справочных данных
-    для уравнения Шомейта и кусочной аппроксимации в Дж/(моль·К).
-    """
-    figure = _SvgFigure(610)
-    _draw_error_axes(figure)
+    """Температура в К и два отклонения от справочной теплоёмкости пара в Дж/(моль·К)."""
+    figure = _SvgFigure(144)
+    figure.label(1, 10, "Отклонение, Дж/(моль·К)", "start")
+    for x, text, color in [(190, "Уравнение Шомейта", BLUE), (321, "По интервалам", RED)]:
+        figure.bar(x, 3.6, 13, 6.4, color)
+        figure.label(x + 17, 10, text, "start")
+    for tick in (-0.12, -0.08, -0.04, 0.0, 0.04):
+        y = _error_y(tick)
+        figure.label(33, y + 3.25, _format_tick(tick), "end")
+        figure.line([(39, y), (416, y)], GRID, 0.45)
 
     zero_y = _error_y(0)
     for index, (temperature, shomate_error, interval_error) in enumerate(rows):
-        center_x = 192 + index * 137
-        figure.label(center_x, 484, str(int(temperature)))
-        for offset, error, color in ((-34, shomate_error, BLUE), (2, interval_error, RED)):
-            value_y = _error_y(error)
-            figure.bar(center_x + offset, min(value_y, zero_y), 32, abs(value_y - zero_y), color)
-
-    figure.label(960, 531, "Температура, К", "end")
-    for legend_x, label, color in (
-        (53, "Уравнение Шомейта", BLUE),
-        (485, "Кусочная аппроксимация", RED),
-    ):
-        figure.bar(legend_x, 562, 44, 24, color)
-        figure.label(legend_x + 61, 585, label, "start")
+        center = 39 + 377 * (index + 0.5) / len(rows)
+        figure.label(center, 133, _format_tick(temperature))
+        for offset, error, color in [(-13.2, shomate_error, BLUE), (1.2, interval_error, RED)]:
+            y = _error_y(error)
+            figure.bar(center + offset, min(y, zero_y), 12, abs(y - zero_y), color)
+    figure.line([(39, zero_y), (416, zero_y)])
+    figure.line([(39, 20), (39, 122)])
+    figure.label(419, 141, "T, К", "end")
     figure.save(path)
 
 
-def _volume_x(specific_volume: float) -> float:
-    return 91 + 709 * specific_volume
-
-
-def _pressure_y(pressure: float) -> float:
-    return 488 - 8.36e-5 * pressure
+def _pv_point(pressure: float, volume: float) -> Point:
+    return 26 + 391 * volume / 1.25, 152 - 136 * pressure / 5.15e6
 
 
 def _draw_adiabat_axes(figure: _SvgFigure) -> None:
-    figure.label(10, 35, "Давление, МПа", "start")
+    figure.label(8, 10, "p, МПа", "start")
+    figure.label(417, 176, "v, м³/кг", "end")
     for pressure_mpa in range(6):
-        tick_y = _pressure_y(pressure_mpa * 1e6)
-        figure.line([(_volume_x(0), tick_y), (_volume_x(1.2), tick_y)], GRID)
-        figure.label(_volume_x(0) - 15, tick_y + 11, str(pressure_mpa), "end")
-    for tick_index in range(7):
-        tick_volume = tick_index / 5
-        tick_x = _volume_x(tick_volume)
-        figure.line([(tick_x, 54), (tick_x, _pressure_y(0))], GRID)
-        figure.label(tick_x, 529, _format_tick(tick_volume, 1))
-    figure.line(
-        [(_volume_x(0), 54), (_volume_x(0), _pressure_y(0)), (_volume_x(1.2), _pressure_y(0))]
-    )
-
-
-def _pv_point(pressure: float, specific_volume: float) -> tuple[float, float]:
-    return _volume_x(specific_volume), _pressure_y(pressure)
-
-
-def _draw_reference_marker(figure: _SvgFigure, point: TabulatedState) -> None:
-    point_x, point_y = _pv_point(point.pressure, point.specific_volume)
-    figure.line(
-        [(point_x, point_y), (point_x + 60, point_y - 75), (point_x + 397, point_y - 75)],
-        INK,
-    )
-    figure.label(point_x + 61, point_y - 87, "Точка Чепмена – Жуге", "start", font_size=32)
-    figure.dot(point_x, point_y, INK, 10)
+        _, y = _pv_point(pressure_mpa * 1e6, 0)
+        figure.line([(26, y), (417, y)], GRID, 0.42)
+        figure.label(19, y + 3.1, str(pressure_mpa), "end")
+    for index in range(1, 7):
+        x, _ = _pv_point(0, index / 5)
+        figure.line([(x, 16), (x, 152)], GRID, 0.42)
+        figure.label(x, 163, f"{index / 5:.1f}".replace(".", ","))
+    figure.line([(26, 16), (26, 152), (417, 152)])
+    figure.bar(258, 8, 159, 44, "white")
+    for y, text, color, dash in (
+        (18, "Ударная адиабата", BLUE, ""),
+        (32, "Детонационная адиабата", RED, DASHED),
+        (46, "Прямая Михельсона", INK, DASH_DOT),
+    ):
+        figure.line([(262, y), (288, y)], color, 1 if dash == DASH_DOT else 1.45, dash)
+        figure.label(293, y + 3.3, text, "start")
 
 
 def plot_adiabats(
     frozen: Sequence[tuple[float, float]],
     equilibrium: Sequence[TabulatedState],
     point: TabulatedState,
+    line: MichelsonLine,
+    front: WaveState,
     path: Path,
 ) -> None:
-    """Сохранить обе адиабаты и отметить выбранное табличное состояние.
-
-    Каждый элемент frozen содержит давление в Па и удельный объём в м³/кг.
-    """
-    figure = _SvgFigure(647)
+    """Показать обе адиабаты, начальное состояние и прямую для табличной точки ЧЖ."""
+    figure = _SvgFigure(178)
     _draw_adiabat_axes(figure)
-
-    figure.line((_pv_point(pressure, volume) for pressure, volume in frozen), BLUE, 5)
+    figure.line((_pv_point(p, v) for p, v in frozen), BLUE, 1.55)
     figure.line(
-        (_pv_point(state.pressure, state.specific_volume) for state in equilibrium),
+        (_pv_point(row.pressure, row.specific_volume) for row in equilibrium),
         RED,
-        5,
-        dashed=True,
+        1.55,
+        DASHED,
     )
-    _draw_reference_marker(figure, point)
 
-    figure.label(960, 573, "Удельный объём, м³/кг", "end")
-    figure.line([(44, 617), (119, 617)], BLUE, 5)
-    figure.label(134, 627, "Постоянный состав", "start")
-    figure.line([(510, 617), (590, 617)], RED, 5, dashed=True)
-    figure.label(604, 627, "Равновесный состав", "start")
+    start = _pv_point(line.initial_pressure, line.initial_volume)
+    figure.line([_pv_point(line.pressure_at(0.06), 0.06), start], INK, 1, DASH_DOT)
+    figure.dot(*start)
+    figure.label(start[0] - 1, start[1] - 7, "O")
+    front_x, front_y = _pv_point(front.pressure, front.specific_volume)
+    figure.dot(front_x, front_y)
+    figure.label(front_x - 8, front_y - 6, "Ф")
+    x, y = _pv_point(point.pressure, point.specific_volume)
+    figure.dot(x, y)
+    figure.line([(x + 1, y - 3), (x + 14, y - 22)], INK, 0.55)
+    figure.label(x + 16, y - 19, "Чепмен – Жуге", "start")
     figure.save(path)

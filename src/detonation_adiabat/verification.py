@@ -30,6 +30,7 @@ def verify(data: Path = DEFAULT_DATA) -> VerificationResult:
         load_mixture(data / "mixture.csv", species),
         tuple(read_states(data / "frozen_states.csv")),
         tuple(read_states(data / "equilibrium_states.csv")),
+        species,
     )
     return VerificationResult(shomate, water, intervals, mixture)
 

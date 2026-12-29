@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from math import floor, log10, ulp
 from typing import Literal, NamedTuple
 
-from .curves import FrozenMixture, TabulatedState, find_chapman_jouguet_index
+from .balances import StateCheck, check_states
+from .curves import (
+    FrozenMixture,
+    MichelsonLine,
+    TabulatedState,
+    WaveState,
+    find_chapman_jouguet_index,
+)
 from .shomate import GasProperties, ShomateGas, ShomateReference
 from .thermo_data import ReferencePoint, Species, ThermodynamicProperties
 
@@ -25,6 +32,15 @@ _EQUILIBRIUM_COUNT = 49
 class ShomateComparison(NamedTuple):
     reference: ShomateReference
     calculated: GasProperties
+
+    @property
+    def tabulated_errors(self) -> GasProperties:
+        return GasProperties(
+            *(
+                value - target
+                for value, target in zip(self.calculated, self.reference.tabulated, strict=True)
+            )
+        )
 
 
 class WaterComparison(NamedTuple):
@@ -101,6 +117,7 @@ class IntervalComparison(NamedTuple):
     formula: str
     temperature: float
     region: TemperatureRegion
+    interval_number: int
     calculated: ThermodynamicProperties
     reference: ThermodynamicProperties
     errors: ThermodynamicProperties
@@ -135,6 +152,7 @@ def _compare_interval(
         formula,
         temperature,
         region,
+        gas.interval_number(temperature),
         calculated,
         reference,
         ThermodynamicProperties(*errors),
@@ -169,6 +187,44 @@ class FrozenComparison(NamedTuple):
     energy_residual: float
 
 
+class IsobaricComparison(NamedTuple):
+    pressure: float
+    frozen_temperature: float
+    product_temperature: float
+    temperature_difference: float
+    frozen_volume: float
+    product_volume: float
+    volume_difference: float
+    frozen_speed: float
+    product_speed: float
+
+
+def compare_at_common_pressures(
+    mixture: FrozenMixture,
+    frozen: tuple[FrozenComparison, ...],
+    equilibrium: tuple[TabulatedState, ...],
+) -> tuple[IsobaricComparison, ...]:
+    by_pressure = {row.pressure: row for row in frozen}
+    pairs = []
+    for state in equilibrium:
+        row = by_pressure.get(state.pressure)
+        if row is not None:
+            pairs.append(
+                IsobaricComparison(
+                    row.pressure,
+                    row.temperature,
+                    state.temperature,
+                    state.temperature - row.temperature,
+                    row.specific_volume,
+                    state.specific_volume,
+                    state.specific_volume - row.specific_volume,
+                    mixture.wave_speed(row.pressure, row.specific_volume),
+                    state.wave_speed,
+                )
+            )
+    return tuple(pairs)
+
+
 @dataclass(frozen=True, slots=True)
 class MixtureCheck:
     frozen: tuple[FrozenComparison, ...]
@@ -176,6 +232,12 @@ class MixtureCheck:
     cj_index: int
     max_temperature_error: float
     max_volume_error: float
+    cj_line: MichelsonLine
+    initial: WaveState
+    front: WaveState
+    frozen_checks: tuple[StateCheck, ...]
+    product_checks: tuple[StateCheck, ...]
+    common_pressures: tuple[IsobaricComparison, ...]
 
     @property
     def cj_state(self) -> TabulatedState:
@@ -200,6 +262,7 @@ def check_mixture(
     mixture: FrozenMixture,
     frozen: tuple[TabulatedState, ...],
     equilibrium: tuple[TabulatedState, ...],
+    species: Mapping[str, Species],
 ) -> MixtureCheck:
     if len(frozen) != _FROZEN_COUNT or len(equilibrium) != _EQUILIBRIUM_COUNT:
         raise ValueError(
@@ -211,12 +274,28 @@ def check_mixture(
     max_volume_error = max(abs(row.volume_error) for row in comparisons)
     if max_temperature_error > 1e-7 or max_volume_error > 1e-10:
         raise ArithmeticError("Расхождение с контрольной ударной адиабатой")
+    frozen_checks = check_states(mixture, frozen)
+    product_checks = check_states(mixture, equilibrium, product_species=species)
+    cj_index = find_chapman_jouguet_index(equilibrium)
+    common = compare_at_common_pressures(mixture, comparisons, equilibrium)
+    if len(common) != 48:
+        raise ValueError("Для контрольных таблиц ожидается 48 общих значений давления")
     return MixtureCheck(
-        comparisons,
-        equilibrium,
-        find_chapman_jouguet_index(equilibrium),
-        max_temperature_error,
-        max_volume_error,
+        frozen=comparisons,
+        equilibrium=equilibrium,
+        cj_index=cj_index,
+        max_temperature_error=max_temperature_error,
+        max_volume_error=max_volume_error,
+        cj_line=mixture.michelson_line(equilibrium[cj_index].wave_speed),
+        initial=WaveState(
+            mixture.initial_pressure, mixture.initial_temperature, mixture.initial_volume
+        ),
+        front=mixture.front_at_speed(
+            equilibrium[cj_index].wave_speed, frozen[0].pressure, frozen[-1].pressure
+        ),
+        frozen_checks=frozen_checks,
+        product_checks=product_checks,
+        common_pressures=common,
     )
 
 
